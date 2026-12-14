@@ -2,11 +2,14 @@
 import os
 import sqlite3
 from contextlib import closing
+from functools import wraps
 
 from flask import Flask, jsonify, request
+from werkzeug.exceptions import HTTPException
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("LIBRARY_DB", "library.db")
+CATEGORIES = ("Tamil", "Fiction", "Biography", "Science")
 
 app = Flask(__name__)
 app.json.sort_keys = False
@@ -46,6 +49,71 @@ def error(message, status):
     return jsonify(error=message), status
 
 
+def invalid(details):
+    return jsonify(error="Validation failed", details=details), 400
+
+
+# AI-assisted (Claude), checked by me
+def require_api_key(view):
+    """401 unless the X-API-Key header matches; checked before the body is read."""
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        expected = os.environ.get("LIBRARY_API_KEY", "kalvi-dev-key")
+        if request.headers.get("X-API-Key") != expected:
+            return error("Invalid or missing API key", 401)
+        return view(*args, **kwargs)
+    return wrapper
+
+
+def json_body():
+    """The request body as a dict, or None if it is not a JSON object."""
+    body = request.get_json(force=True, silent=True)
+    return body if isinstance(body, dict) else None
+
+
+# AI-assisted (Claude), checked by me
+def validate_book(body):
+    """Return (clean_values, details); details has one entry per wrong field."""
+    clean, details = {}, {}
+    for field in ("title", "author"):
+        value = body.get(field)
+        if not isinstance(value, str) or not value.strip():
+            details[field] = "Required text"
+        elif len(value.strip()) > 200:
+            details[field] = "At most 200 characters"
+        else:
+            clean[field] = value.strip()
+    if body.get("category") in CATEGORIES:
+        clean["category"] = body["category"]
+    else:
+        details["category"] = "Must be one of " + ", ".join(CATEGORIES)
+    copies = body.get("copies")
+    # type() instead of isinstance(): True is an int in Python but is not a number here
+    if type(copies) is int and 0 <= copies <= 50:
+        clean["copies"] = copies
+    else:
+        details["copies"] = "Must be a whole number from 0 to 50"
+    return clean, details
+
+
+@app.errorhandler(404)
+def not_found(_):
+    return error("Not found", 404)
+
+
+@app.errorhandler(405)
+def method_not_allowed(_):
+    return error("Method not allowed", 405)
+
+
+@app.errorhandler(Exception)
+def crash(exc):
+    if isinstance(exc, HTTPException):
+        return error(exc.name, exc.code)
+    app.logger.exception("Unhandled error")
+    return error("Internal server error", 500)
+
+
 @app.get("/health")
 def health():
     return jsonify(status="ok")
@@ -73,6 +141,59 @@ def get_book(book_id):
     with closing(get_db()) as con:
         book = find_book(con, book_id)
     return jsonify(book) if book else error("Book not found", 404)
+
+
+# AI-assisted (Claude), checked by me
+@app.post("/books")
+@require_api_key
+def create_book():
+    body = json_body()
+    if body is None:
+        return error("Request body must be JSON", 400)
+    book, details = validate_book(body)
+    if details:
+        return invalid(details)
+    with closing(get_db()) as con, con:
+        cur = con.execute(
+            "INSERT INTO books (title, author, category, copies) VALUES (?, ?, ?, ?)",
+            (book["title"], book["author"], book["category"], book["copies"]),
+        )
+        created = find_book(con, cur.lastrowid)
+    return jsonify(created), 201
+
+
+# AI-assisted (Claude), checked by me
+@app.put("/books/<int:book_id>")
+@require_api_key
+def replace_book(book_id):
+    with closing(get_db()) as con, con:
+        if not find_book(con, book_id):
+            return error("Book not found", 404)
+        body = json_body()
+        if body is None:
+            return error("Request body must be JSON", 400)
+        book, details = validate_book(body)
+        if details:
+            return invalid(details)
+        con.execute(
+            "UPDATE books SET title = ?, author = ?, category = ?, copies = ? WHERE id = ?",
+            (book["title"], book["author"], book["category"], book["copies"], book_id),
+        )
+        updated = find_book(con, book_id)
+    return jsonify(updated)
+
+
+# AI-assisted (Claude), checked by me
+@app.delete("/books/<int:book_id>")
+@require_api_key
+def delete_book(book_id):
+    with closing(get_db()) as con, con:
+        if not find_book(con, book_id):
+            return error("Book not found", 404)
+        if con.execute("SELECT 1 FROM loans WHERE book_id = ?", (book_id,)).fetchone():
+            return error("Book cannot be deleted because it has loans", 409)
+        con.execute("DELETE FROM books WHERE id = ?", (book_id,))
+    return "", 204
 
 
 if not os.path.exists(DB_PATH):
