@@ -34,3 +34,7 @@ def test_fine_for_a_late_book():
     assert loans.calculate_fine("2026-11-03", "2026-11-08") == 10
     assert loans.calculate_fine("2026-11-15", "2026-11-14") == 0
     assert loans.calculate_fine("2026-11-15", "2026-11-15") == 0
+
+
+def test_fine_never_more_than_100():
+    assert loans.calculate_fine("2026-10-01", "2026-11-25") == 100

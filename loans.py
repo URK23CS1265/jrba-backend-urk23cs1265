@@ -27,7 +27,7 @@ def calculate_fine(due_on, returned_on):
     """Return the fine in rupees for one loan."""
     late = days_late(due_on, returned_on)
     fine = late * FINE_PER_DAY
-    if late > MAX_FINE:
+    if fine > MAX_FINE:
         fine = MAX_FINE
     return fine
 
