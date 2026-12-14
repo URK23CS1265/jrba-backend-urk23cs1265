@@ -28,3 +28,9 @@ def test_due_date_is_14_days_later():
 # AI-assisted (Claude), checked by me: all tests below
 def test_due_date_crosses_a_month():
     assert loans.due_date("2026-11-25") == "2026-12-09"
+
+
+def test_fine_for_a_late_book():
+    assert loans.calculate_fine("2026-11-03", "2026-11-08") == 10
+    assert loans.calculate_fine("2026-11-15", "2026-11-14") == 0
+    assert loans.calculate_fine("2026-11-15", "2026-11-15") == 0
