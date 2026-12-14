@@ -34,7 +34,7 @@ def calculate_fine(due_on, returned_on):
 
 def can_borrow(active_loans):
     """Return True if a member who already holds active_loans books may borrow one more."""
-    return active_loans <= MAX_ACTIVE_LOANS
+    return active_loans < MAX_ACTIVE_LOANS
 
 
 def is_overdue(due_on, returned_on, today):
