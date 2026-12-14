@@ -4,10 +4,11 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import date
-from functools import wraps
+from functools import partial, wraps
 
 from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
+from werkzeug.routing import IntegerConverter
 
 import loans
 
@@ -17,6 +18,8 @@ CATEGORIES = ("Tamil", "Fiction", "Biography", "Science")
 
 app = Flask(__name__)
 app.json.sort_keys = False
+MAX_ID = 2**31 - 1  # larger numbers overflow sqlite3 and would become a 500
+app.url_map.converters["int"] = partial(IntegerConverter, max=MAX_ID)
 
 # every book carries "available" = copies minus loans not yet returned (query Q5)
 # AI-assisted (Claude), checked by me
@@ -105,10 +108,9 @@ def is_date(value):
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         return False
     try:
-        date.fromisoformat(value)
+        return date.fromisoformat(value).year < 9999  # due_date() adds 14 days
     except ValueError:
         return False
-    return True
 
 
 @app.errorhandler(404)
@@ -220,7 +222,7 @@ def borrow():
         return error("Request body must be JSON", 400)
     borrowed_on = body.get("borrowed_on") or date.today().isoformat()
     details = {f: "Must be a whole number" for f in ("book_id", "member_id")
-               if type(body.get(f)) is not int}
+               if type(body.get(f)) is not int or not 0 < body[f] <= MAX_ID}
     if not is_date(borrowed_on):
         details["borrowed_on"] = "Must be a date as YYYY-MM-DD"
     if details:

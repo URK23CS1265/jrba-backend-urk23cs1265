@@ -118,3 +118,11 @@ def test_member_limit_and_summary(client):
     data = client.get("/members/2/summary?today=2026-12-06").get_json()
     assert (data["active_loans"], data["overdue_loans"], data["total_fine"]) == (1, 1, 10)
     assert client.get("/members/99/summary").status_code == 404
+
+
+def test_oversized_numbers_and_dates_are_not_crashes(client):
+    assert client.get("/books/99999999999999999999").status_code == 404
+    body = {"book_id": 10**30, "member_id": 4}
+    assert client.post("/loans", headers=KEY, json=body).status_code == 400
+    body = {"book_id": 6, "member_id": 4, "borrowed_on": "9999-12-31"}
+    assert client.post("/loans", headers=KEY, json=body).status_code == 400
