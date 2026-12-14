@@ -22,3 +22,9 @@ def test_health(client):
 
 def test_due_date_is_14_days_later():
     assert loans.due_date("2026-12-06") == "2026-12-20"
+
+
+# ---- my own tests below ----
+# AI-assisted (Claude), checked by me: all tests below
+def test_due_date_crosses_a_month():
+    assert loans.due_date("2026-11-25") == "2026-12-09"
