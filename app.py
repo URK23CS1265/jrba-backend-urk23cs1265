@@ -1,11 +1,15 @@
 """Kalvi Reading Room - Books API (Flask + sqlite3, no ORM)."""
 import os
+import re
 import sqlite3
 from contextlib import closing
+from datetime import date
 from functools import wraps
 
 from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
+
+import loans
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("LIBRARY_DB", "library.db")
@@ -94,6 +98,17 @@ def validate_book(body):
     else:
         details["copies"] = "Must be a whole number from 0 to 50"
     return clean, details
+
+
+def is_date(value):
+    """True only for a real date written exactly as YYYY-MM-DD."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 @app.errorhandler(404)
@@ -194,6 +209,83 @@ def delete_book(book_id):
             return error("Book cannot be deleted because it has loans", 409)
         con.execute("DELETE FROM books WHERE id = ?", (book_id,))
     return "", 204
+
+
+# AI-assisted (Claude), checked by me
+@app.post("/loans")
+@require_api_key
+def borrow():
+    body = json_body()
+    if body is None:
+        return error("Request body must be JSON", 400)
+    borrowed_on = body.get("borrowed_on") or date.today().isoformat()
+    details = {f: "Must be a whole number" for f in ("book_id", "member_id")
+               if type(body.get(f)) is not int}
+    if not is_date(borrowed_on):
+        details["borrowed_on"] = "Must be a date as YYYY-MM-DD"
+    if details:
+        return invalid(details)
+    with closing(get_db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")  # two requests must not lend the last copy
+        if not con.execute("SELECT 1 FROM members WHERE id = ?", (body["member_id"],)).fetchone():
+            return error("Member not found", 404)
+        book = find_book(con, body["book_id"])
+        if not book:
+            return error("Book not found", 404)
+        if book["available"] <= 0:
+            return error("No copies available", 409)
+        active = con.execute(
+            "SELECT COUNT(*) FROM loans WHERE member_id = ? AND returned_on IS NULL",
+            (body["member_id"],),
+        ).fetchone()[0]
+        if not loans.can_borrow(active):
+            return error("Member already has 3 books on loan", 409)
+        cur = con.execute(
+            "INSERT INTO loans (book_id, member_id, borrowed_on, due_on) VALUES (?, ?, ?, ?)",
+            (body["book_id"], body["member_id"], borrowed_on, loans.due_date(borrowed_on)),
+        )
+        loan = con.execute("SELECT * FROM loans WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return jsonify(dict(loan)), 201
+
+
+# AI-assisted (Claude), checked by me
+@app.post("/loans/<int:loan_id>/return")
+@require_api_key
+def return_loan(loan_id):
+    body = json_body() if request.get_data() else {}  # returned_on is optional
+    if body is None:
+        return error("Request body must be JSON", 400)
+    returned_on = body.get("returned_on") or date.today().isoformat()
+    if not is_date(returned_on):
+        return invalid({"returned_on": "Must be a date as YYYY-MM-DD"})
+    with closing(get_db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        loan = con.execute("SELECT * FROM loans WHERE id = ?", (loan_id,)).fetchone()
+        if not loan:
+            return error("Loan not found", 404)
+        if loan["returned_on"]:
+            return error("Loan already returned", 409)
+        con.execute(
+            "UPDATE loans SET returned_on = ?, fine = ? WHERE id = ?",
+            (returned_on, loans.calculate_fine(loan["due_on"], returned_on), loan_id),
+        )
+        loan = con.execute("SELECT * FROM loans WHERE id = ?", (loan_id,)).fetchone()
+    return jsonify(dict(loan))
+
+
+# AI-assisted (Claude), checked by me
+@app.get("/members/<int:member_id>/summary")
+def summary(member_id):
+    today = request.args.get("today") or date.today().isoformat()
+    if not is_date(today):
+        return invalid({"today": "Must be a date as YYYY-MM-DD"})
+    with closing(get_db()) as con:
+        member = con.execute("SELECT name FROM members WHERE id = ?", (member_id,)).fetchone()
+        if not member:
+            return error("Member not found", 404)
+        rows = [dict(r) for r in con.execute(
+            "SELECT due_on, returned_on, fine FROM loans WHERE member_id = ?", (member_id,))]
+    return jsonify(member_id=member_id, name=member["name"], **loans.member_summary(rows, today))
 
 
 if not os.path.exists(DB_PATH):
