@@ -40,7 +40,7 @@ def can_borrow(active_loans):
 def is_overdue(due_on, returned_on, today):
     """Return True if the book is not yet returned and today is after the due date."""
     if returned_on is None:
-        return date.fromisoformat(today) > due_on
+        return date.fromisoformat(today) > date.fromisoformat(due_on)
     return False
 
 

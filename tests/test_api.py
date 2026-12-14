@@ -43,3 +43,9 @@ def test_fine_never_more_than_100():
 def test_can_borrow_at_most_3_books():
     assert loans.can_borrow(2) is True
     assert loans.can_borrow(3) is False
+
+
+def test_is_overdue_only_after_the_due_date():
+    assert loans.is_overdue("2026-11-24", None, "2026-12-06") is True
+    assert loans.is_overdue("2026-12-06", None, "2026-12-06") is False
+    assert loans.is_overdue("2026-11-24", "2026-11-20", "2026-12-06") is False
